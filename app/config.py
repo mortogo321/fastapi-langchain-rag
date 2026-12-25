@@ -1,29 +1,25 @@
-from functools import lru_cache
+from typing import Self
 
-from pydantic import Field
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables or .env file."""
+    """Settings from environment variables or the .env file. The README describes each one."""
 
-    model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore",
-    )
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    OPENAI_API_KEY: str = Field(default="", description="OpenAI API key for embeddings/LLM")
+    OPENAI_API_KEY: SecretStr = Field(min_length=1)
+    MODEL_NAME: str = "gpt-6-luna"
+    EMBEDDING_MODEL: str = "text-embedding-3-small"
     CHROMA_DB_PATH: str = "./chroma_db"
     CHUNK_SIZE: int = Field(default=1000, ge=100, le=8000)
-    CHUNK_OVERLAP: int = Field(default=200, ge=0, le=2000)
-    MODEL_NAME: str = "gpt-4o-mini"
+    CHUNK_OVERLAP: int = Field(default=200, ge=0)
     MAX_UPLOAD_BYTES: int = Field(default=10 * 1024 * 1024, ge=1024)
-    RATE_LIMIT_PER_MINUTE: int = Field(default=60, ge=1, le=1000)
+    RATE_LIMIT_PER_MINUTE: int = Field(default=60, ge=1)
 
-
-@lru_cache
-def get_settings() -> Settings:
-    """Cached settings factory (lru_cache avoids re-parsing env per request)."""
-    return Settings()
+    @model_validator(mode="after")
+    def check_overlap(self) -> Self:
+        if self.CHUNK_OVERLAP >= self.CHUNK_SIZE:
+            raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
+        return self

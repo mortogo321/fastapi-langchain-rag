@@ -1,68 +1,61 @@
 [project]
 name = "fastapi-langchain-rag"
-version = "1.1.0"
-description = "FastAPI + LangChain RAG pipeline with Chainlit chat UI — document Q&A over ChromaDB and OpenAI"
+version = "2.0.0"
+description = "Ask questions about your own documents: a RAG API with FastAPI, LangChain, ChromaDB and OpenAI, and a Chainlit chat page"
 readme = "README.md"
-requires-python = ">=3.12,<3.14"
-license = { text = "MIT" }
-authors = [{ name = "mortogo321" }]
+license = "MIT"
+# Chainlit does not support Python 3.14 yet
+requires-python = "==3.13.*"
 dependencies = [
-  "fastapi==0.141.1",
-  "uvicorn[standard]==0.54.0",
-  "langchain==1.4.3",
-  "langchain-openai==1.6.6",
-  "langchain-community==0.4.2",
-  "langchain-chroma==1.1.0",
-  "langchain-core==1.6.5",
-  "langchain-text-splitters==1.1.2",
-  "chromadb==1.5.9",
-  "chainlit==2.12.0",
-  "python-multipart==0.0.32",
-  "pypdf==6.19.0",
-  "pydantic==2.13.5",
-  "pydantic-settings==2.15.0",
-  "anyio==4.15.1",
+  "chainlit>=2.12.0",
+  "chromadb>=1.5.9",
+  "fastapi>=0.168.4",
+  "httpx2>=2.18.2",
+  "langchain-chroma>=1.2.0",
+  "langchain-core>=1.9.6",
+  "langchain-openai>=1.8.11",
+  "langchain-text-splitters>=1.2.0",
+  "openai>=3.76.1",
+  "pydantic>=2.14.4",
+  "pydantic-settings>=2.16.4",
+  "pypdf[crypto]>=7.4.2",
+  "python-multipart>=0.0.37",
+  "uvicorn[standard]>=0.58.0",
 ]
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
-  "pytest==9.1.1",
-  "pytest-asyncio==1.4.0",
-  "httpx==0.28.1",
-  "ruff==0.16.9",
-  "mypy==2.3.1",
+  "mypy>=2.5.0",
+  "pytest>=9.2.0",
+  "python-socketio[client]>=5.20.0",
+  "ruff>=0.17.8",
 ]
 
-[build-system]
-requires = ["setuptools>=78"]
-build-backend = "setuptools.build_meta"
+[tool.uv]
+package = false
+# The newest onnxruntime and bcrypt (both needed by ChromaDB) have no build for Macs with an Intel
+# processor. These two settings lock an older version of them for those Macs only.
+required-environments = ["sys_platform == 'darwin' and platform_machine == 'x86_64'"]
+no-build-package = ["bcrypt"]
 
 [tool.ruff]
-target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "ASYNC", "S", "A"]
 
-[tool.ruff.lint.isort]
-known-first-party = ["app"]
-
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S106", "S603"]
 
 [tool.mypy]
-python_version = "3.12"
 strict = true
-warn_return_any = true
-warn_unused_configs = false
-show_error_codes = true
 plugins = ["pydantic.mypy"]
+untyped_calls_exclude = ["chainlit"]
+
 [[tool.mypy.overrides]]
-module = ["chainlit.*", "chainlit_app"]
+module = "socketio"
 ignore_missing_imports = true
-ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]

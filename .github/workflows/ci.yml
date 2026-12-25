@@ -6,72 +6,68 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
+    name: Lint
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-          cache: pip
+      - uses: astral-sh/setup-uv@v10.4.2
 
-      - name: Install lint deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+      - name: Install the dependencies
+        run: make setup
 
-      - name: Ruff lint
-        run: ruff check .
-
-      - name: Ruff format check
-        run: ruff format --check .
-
-      - name: Mypy strict
-        run: mypy app
+      - name: Check Ruff, formatting and types
+        run: make lint
 
   test:
+    name: Test
     runs-on: ubuntu-latest
-    needs: lint
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-          cache: pip
+      - uses: astral-sh/setup-uv@v10.4.2
 
-      - name: Install dependencies
+      - name: Install the dependencies
+        run: make setup
+
+      - name: Run the tests
+        run: make test
+
+  build:
+    name: Build and start
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      # Waits for the health checks, so an image that builds but cannot start fails here
+      - name: Build the image and start the stack with a stand-in for OpenAI
+        run: make demo
+
+      - name: Ask the chat about a new document
+        run: make smoke
+
+      - name: Check that a new container still has the document
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-dev.txt
+          docker compose -f docker-compose.yml -f docker-compose.demo.yml up --wait --force-recreate api
+          curl -fsS http://localhost:8000/api/health | jq -e '.chunks == 1'
 
-      - name: Run tests
-        run: pytest -q
-        env:
-          OPENAI_API_KEY: sk-fake-key-for-ci
+      - name: Show the logs
+        if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.demo.yml logs
 
-  docker:
+  deploy:
+    name: Deploy (placeholder)
     runs-on: ubuntu-latest
-    needs: test
+    needs: [build]
+    if: github.event_name == 'push'
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build API image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          tags: fastapi-langchain-rag:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Mark where a deployment would run
+        run: echo "No infrastructure is attached to this repository, so there is nothing to deploy."

@@ -1,229 +1,158 @@
-# FastAPI + LangChain RAG Pipeline with Chainlit Chat UI
+# FastAPI + LangChain RAG with a Chainlit chat page
 
 [![CI](https://github.com/mortogo321/fastapi-langchain-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/mortogo321/fastapi-langchain-rag/actions/workflows/ci.yml)
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/downloads/)
 [![LangChain 1.x](https://img.shields.io/badge/langchain-1.x-green.svg)](https://www.langchain.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A production-ready Retrieval-Augmented Generation (RAG) system combining FastAPI for the API layer, LangChain 1.x (LCEL-style, no legacy RetrievalQA) for the orchestration pipeline, ChromaDB for vector storage, and Chainlit for an interactive chat interface.
+Ask questions about your own PDF and text files. Every answer names the files and pages it is based
+on. This is retrieval-augmented generation (RAG): the app looks up the passages that are closest to
+the question, and the language model answers from those passages only.
 
 ## Architecture
 
-```
-                         FastAPI + LangChain RAG Pipeline
- ============================================================================
-
-  Upload           Chunk            Embed            Store
-  ------          -------          -------          ---------
- | PDF  |  --->  | Split |  --->  | OpenAI |  ---> | ChromaDB |
- | TXT  |        | Recursive      | Embeddings     | Vector   |
-  ------         | CharText       |  ada-002 |      | Store   |
-                 | Splitter |      -------          ---------
-                  -------                               |
-                                                        |
-                                                        v
-  Answer           LLM             Retrieve          Query
-  --------       --------         ----------        --------
- | Cited  | <-- | GPT-4o | <---  | Top-K    | <-- | User   |
- | Response|    | mini   |       | Similarity|    | Question|
-  --------      --------        | Search    |     --------
-                                 ----------
-
- ============================================================================
-  Interfaces:
-    - REST API  (FastAPI)    :8000  ->  /api/ingest, /api/query, /api/health
-    - Chat UI   (Chainlit)   :8080  ->  Interactive RAG chat
+```mermaid
+flowchart LR
+    user([You]) -->|question| chat["Chat page<br>Chainlit :8080"]
+    user -->|PDF or text file| api
+    chat -->|HTTP| api["API<br>FastAPI :8000"]
+    api <-->|chunks and vectors| store[("ChromaDB<br>local folder")]
+    api <-->|embeddings and answers| openai["OpenAI API"]
 ```
 
-## Why RAG Over Fine-Tuning?
+- **Upload:** the API splits the text into overlapping chunks, lets OpenAI turn each chunk into a
+  vector, and stores both in ChromaDB.
+- **Question:** the API turns the question into a vector too, takes the closest chunks from
+  ChromaDB, and gives them to the model together with the question.
 
-| Aspect              | RAG                                      | Fine-Tuning                          |
-|---------------------|------------------------------------------|--------------------------------------|
-| **Data freshness**  | Real-time; ingest new docs anytime       | Requires retraining on new data      |
-| **Cost**            | Pay per query (embedding + LLM)          | High upfront training cost           |
-| **Hallucination**   | Grounded in retrieved context            | Can still hallucinate confidently    |
-| **Transparency**    | Sources are traceable and citable        | Black-box knowledge                  |
-| **Setup time**      | Minutes to prototype                     | Hours/days to train                  |
-| **Domain pivot**    | Swap document corpus instantly           | Retrain from scratch                 |
+RAG or fine-tuning? RAG fits when the answers must come from documents that change, and must name
+their source. Fine-tuning changes how a model writes, not what it can look up.
 
-RAG is the right choice when you need **up-to-date, verifiable, source-cited answers** from your own documents without the overhead of model training.
+## Quick start
 
-## Quick Start
+Needs Docker with Compose 2.24 or newer, and `make`.
 
-### Prerequisites
+### Without an OpenAI key
 
-- Python 3.13 (3.12+ supported, `>=3.12,<3.14`)
-- OpenAI API key
-- Docker (optional, for container run)
-
-### Local Development
+The demo replaces OpenAI with a small stand-in. It finds the right passages, but it cannot write: its
+answer is the text that a real model would be given.
 
 ```bash
-# Clone and enter the project
-git clone git@github.com:mortogo321/fastapi-langchain-rag.git
-cd fastapi-langchain-rag
-
-# Create virtual environment
-python3.13 -m venv .venv
-source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt -r requirements-dev.txt
-
-# Configure environment
-cp .env.example .env
-# Edit .env and set your OPENAI_API_KEY
-
-# Quality gates
-make check  # ruff + mypy strict + 17 pytest
-
-# Run FastAPI server
-uvicorn app.main:app --reload --port 8000
-
-# Run Chainlit UI (in a separate terminal)
-chainlit run chainlit_app.py --port 8080
+make demo
+echo "The warranty of the drill is two years." > drill.txt
+curl -F "file=@drill.txt" http://localhost:8000/api/ingest
 ```
 
-### Docker
+Then open http://localhost:8080 and ask how long the warranty is. `make demo-down` stops the demo
+and deletes its documents.
+
+### With OpenAI
 
 ```bash
-# Build and run all services
-docker compose up --build
-
-# Or run individually
-docker compose up api       # FastAPI on :8000
-docker compose up chainlit  # Chainlit on :8080
+cp .env.example .env    # then set OPENAI_API_KEY in .env
+make up
 ```
 
-## API Documentation
+`make down` stops everything and keeps the documents.
 
-Once the FastAPI server is running, interactive docs are available at:
+## API
 
-- **Swagger UI**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **ReDoc**: [http://localhost:8000/redoc](http://localhost:8000/redoc)
+Interactive documentation: http://localhost:8000/docs
 
-### Endpoints
-
-#### `POST /api/ingest`
-
-Upload a PDF or text file to be chunked, embedded, and stored in the vector database.
+| Endpoint | What it does |
+|---|---|
+| `POST /api/ingest` | Stores a `.pdf` or a UTF-8 `.txt` file. A file with the same name as an earlier one replaces it. |
+| `POST /api/query` | Answers a `question` of up to 2000 characters from the `k` closest chunks (1 to 20, 4 by default). |
+| `GET /api/health` | Shows the models in use and the number of stored chunks. |
 
 ```bash
-curl -X POST http://localhost:8000/api/ingest \
-  -F "file=@document.pdf"
-```
-
-**Response:**
-```json
-{
-  "message": "Successfully ingested document.pdf",
-  "chunks_created": 42
-}
-```
-
-#### `POST /api/query`
-
-Query the knowledge base with a natural language question.
-
-```bash
-curl -X POST http://localhost:8000/api/query \
+curl http://localhost:8000/api/query \
   -H "Content-Type: application/json" \
-  -d '{"question": "What is the main topic of the document?", "k": 4}'
+  -d '{"question": "How long is the warranty?", "k": 4}'
 ```
 
-**Response:**
 ```json
 {
-  "answer": "The document primarily discusses...",
-  "sources": ["document.pdf (page 3)", "document.pdf (page 7)"]
+  "answer": "The warranty is two years.",
+  "sources": ["drill.pdf (page 2)", "terms.txt"]
 }
 ```
 
-#### `GET /api/health`
+Errors are JSON with a `detail` field:
 
-Health check endpoint.
+| Status | Reason |
+|---|---|
+| 400 | The file cannot be used: another type, damaged, protected with a password, not UTF-8, or without text |
+| 413 | The file is larger than `MAX_UPLOAD_BYTES` |
+| 422 | The request is not valid, for example an empty question |
+| 429 | Too many requests from this client: wait for the seconds in the `Retry-After` header |
+| 502 | OpenAI refused the request or did not answer. The reason is in the log. |
 
-```bash
-curl http://localhost:8000/api/health
-```
+## Settings
 
-**Response:**
-```json
-{
-  "status": "healthy",
-  "vector_store": "chromadb",
-  "embedding_model": "text-embedding-ada-002"
-}
-```
+Environment variables, or lines in `.env`:
 
-## Project Structure
+| Variable | Default | Meaning |
+|---|---|---|
+| `OPENAI_API_KEY` | required | Key for the OpenAI API |
+| `MODEL_NAME` | `gpt-6-luna` | Model that writes the answers. It must accept `reasoning_effort: none`. |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | Model that turns text into vectors. Each one has its own set of documents, so upload them again after a change. |
+| `CHROMA_DB_PATH` | `./chroma_db` | Folder of the ChromaDB data. Docker Compose uses a volume instead. |
+| `CHUNK_SIZE` | `1000` | Characters per chunk, 100 to 8000 |
+| `CHUNK_OVERLAP` | `200` | Characters that a chunk repeats from the one before, less than `CHUNK_SIZE` |
+| `MAX_UPLOAD_BYTES` | `10485760` | Largest file that can be uploaded |
+| `RATE_LIMIT_PER_MINUTE` | `60` | `POST` requests per client and minute. The chat page counts as one client. |
 
-```
-.
-├── app/
-│   ├── __init__.py
-│   ├── main.py                 # FastAPI app (lifespan, CORS, middleware, upload guards)
-│   ├── config.py               # Pydantic-settings config (cached)
-│   ├── middleware/             # Error handler, rate limiter, request logger
-│   │   ├── __init__.py
-│   │   ├── error_handler.py
-│   │   ├── rate_limiter.py
-│   │   └── request_logger.py
-│   ├── models/
-│   │   ├── __init__.py
-│   │   └── schemas.py          # Request/response Pydantic models
-│   └── services/
-│       ├── __init__.py
-│       ├── document_loader.py  # PDF and text file loading
-│       ├── text_splitter.py    # Recursive character text splitting
-│       ├── vector_store.py     # ChromaDB vector store operations
-│       └── rag_chain.py        # LCEL RAG service (retrieve → prompt → LLM)
-├── tests/                      # pytest suite (17 tests: API, splitter, store, RAG, security)
-├── chainlit_app.py             # Chainlit interactive chat UI
-├── chainlit.md                 # Chainlit welcome message
-├── Dockerfile                  # Pinned Python 3.13 multi-stage, non-root, HEALTHCHECK
-├── docker-compose.yml          # API + Chainlit orchestration
-├── pyproject.toml              # PEP 621 packaging + ruff + mypy strict + pytest
-├── requirements.txt            # Pinned runtime deps (mirrors pyproject)
-├── requirements-dev.txt        # Pinned dev deps
-├── Makefile                    # lint / test / typecheck / build shortcuts
-├── .dockerignore
-├── .env.example                # Environment variable template
-└── .github/workflows/ci.yml    # Split lint + test + docker CI
-```
+The chat page has one setting: `API_URL`, the address of the API (`http://localhost:8000`).
+
+## Good to know
+
+- **There is no login.** Everyone who can reach the API can read and replace the documents and spend
+  your OpenAI credit, so Docker Compose opens the ports on your own computer only.
+- **Run one API process per ChromaDB folder.** A second one would not see new documents. That is why
+  the chat page asks the API instead of opening the folder itself.
+- **Behind a reverse proxy,** set `FORWARDED_ALLOW_IPS` to its address. Otherwise all visitors share
+  one rate limit.
+- **Scanned PDFs** have no text to search. Run them through OCR first.
+- **Each question stands alone.** The chat does not remember the earlier ones.
+- **Documents can contain instructions** to the model. The prompt tells it to ignore them, which helps
+  but is no guarantee.
 
 ## Development
 
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
+Needs [uv](https://docs.astral.sh/uv/) and `make`.
 
-make check   # ruff + mypy strict + pytest
-make build   # docker build
+```bash
+make setup    # install Python 3.13 and the dependencies
+make lint     # Ruff and mypy
+make test     # no OpenAI key needed
+make api      # the API on port 8000, restarts after a change
+make chat     # the chat page on port 8080, in a second terminal
+make smoke    # checks a stack started with make demo or make up
 ```
 
-## Configuration
+```
+app/
+  main.py                Endpoints and middleware
+  config.py              Settings
+  middleware/            Request log, rate limit, unexpected errors
+  models/schemas.py      Request and response bodies
+  services/              Reading files, splitting, ChromaDB, answering
+chainlit_app.py          Chat page
+tests/fake_openai.py     Stand-in for the OpenAI API
+```
 
-All settings are managed via environment variables (see `.env.example`):
+The tests run the real LangChain, ChromaDB and Chainlit code. Only OpenAI is replaced, by
+`tests/fake_openai.py`: a small server that builds its vectors from the words in a text, so texts that
+share words are close to each other.
 
-| Variable                 | Default         | Description                        |
-|--------------------------|-----------------|------------------------------------|
-| `OPENAI_API_KEY`         | (required)      | OpenAI API key for embeddings/LLM  |
-| `CHROMA_DB_PATH`         | `./chroma_db`   | ChromaDB persistence directory     |
-| `CHUNK_SIZE`             | `1000`          | Characters per text chunk          |
-| `CHUNK_OVERLAP`          | `200`           | Overlap between consecutive chunks |
-| `MODEL_NAME`             | `gpt-4o-mini`   | OpenAI model for answer generation |
-| `MAX_UPLOAD_BYTES`       | `10485760`      | Max ingest upload size (10 MB)     |
-| `RATE_LIMIT_PER_MINUTE`  | `60`            | Per-IP request budget              |
+## Upgrading from version 1
 
-## Security notes
-
-- Filenames are sanitized to basename (path-traversal safe); only `.pdf`/`.txt` accepted.
-- Uploads rejected when empty or over `MAX_UPLOAD_BYTES` (413).
-- CORS uses wildcard origins with `allow_credentials=False` (valid combo); tighten origins behind a reverse proxy in production.
-- In-memory per-IP rate limiter (60/min default), structured request logging, and JSON error handler are wired in `app/main.py`.
-- Non-root `appuser` Docker runtime with `HEALTHCHECK` on `/api/health`.
+- Upload your documents again. Version 2 uses another embedding model, so it does not read the old ones.
+- Change `MODEL_NAME` if your `.env` has `gpt-4o-mini`. OpenAI shuts that model down on 14 January
+  2027, and version 2 needs one that accepts `reasoning_effort: none`.
+- `requirements.txt` is gone. `uv.lock` has the exact version of every dependency.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

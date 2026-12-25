@@ -1,57 +1,46 @@
+import math
 import time
-from collections import defaultdict
-from typing import Any
+from collections import Counter
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
+from starlette.types import ASGIApp
+
+WINDOW_SECONDS = 60
 
 
 class RateLimiterMiddleware(BaseHTTPMiddleware):
-    """Simple in-memory rate limiter middleware.
+    """Limits the POST requests of each client per minute, because each of them costs money.
 
-    Tracks requests per client IP within a sliding time window.
-    Returns HTTP 429 Too Many Requests when the limit is exceeded.
-
-    Args:
-        app: The ASGI application.
-        requests_per_minute: Maximum number of requests allowed per IP per minute.
+    The counts live in memory, so every server process has its own. The client is the address of
+    the connection. Behind a reverse proxy, set FORWARDED_ALLOW_IPS to the address of that proxy:
+    uvicorn then takes the client from X-Forwarded-For, which nobody else can fake.
     """
 
-    def __init__(self, app: Any, requests_per_minute: int = 60) -> None:
+    def __init__(self, app: ASGIApp, requests_per_minute: int) -> None:
         super().__init__(app)
         self.requests_per_minute = requests_per_minute
-        self.window_seconds = 60
-        self._clients: dict[str, list[float]] = defaultdict(list)
-
-    def _get_client_ip(self, request: Request) -> str:
-        """Extract client IP from the request."""
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        return request.client.host if request.client else "unknown"
-
-    def _cleanup_window(self, timestamps: list[float], now: float) -> list[float]:
-        """Remove timestamps outside the current time window."""
-        cutoff = now - self.window_seconds
-        return [ts for ts in timestamps if ts > cutoff]
+        self.window_start = time.monotonic()
+        self.requests: Counter[str] = Counter()
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        client_ip = self._get_client_ip(request)
-        now = time.time()
+        if request.method != "POST":
+            return await call_next(request)
 
-        # Clean up old timestamps and check rate
-        self._clients[client_ip] = self._cleanup_window(self._clients[client_ip], now)
+        now = time.monotonic()
+        if now - self.window_start >= WINDOW_SECONDS:
+            self.window_start = now
+            self.requests.clear()
 
-        if len(self._clients[client_ip]) >= self.requests_per_minute:
+        client = request.client.host if request.client else "unknown"
+        self.requests[client] += 1
+        if self.requests[client] > self.requests_per_minute:
+            wait = math.ceil(self.window_start + WINDOW_SECONDS - now)
             return JSONResponse(
+                {"detail": "Too many requests"},
                 status_code=429,
-                content={
-                    "detail": "Too many requests",
-                    "retry_after_seconds": self.window_seconds,
-                },
+                headers={"Retry-After": str(wait)},
             )
-
-        self._clients[client_ip].append(now)
         return await call_next(request)

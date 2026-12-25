@@ -1,41 +1,19 @@
 # Python
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
+.venv/
 .mypy_cache/
 .pytest_cache/
+.ruff_cache/
 
-# Virtual environments
-venv/
-.venv/
-env/
-
-# Environment variables
+# Settings and documents
 .env
-
-# ChromaDB local storage
 chroma_db/
-test_chroma_db/
 
-# Uploaded files
-uploads/
-
-# Chainlit
+# Written by Chainlit
 .chainlit/
-.chainlit/
+.files/
 
-# IDE
+# Editors and macOS
 .vscode/
 .idea/
-*.swp
-*.swo
-
-# OS
 .DS_Store
-Thumbs.db
-
-# Distribution
-dist/
-build/
-*.egg-info/

@@ -1,0 +1,21 @@
+# Runs everything without an OpenAI key, with a stand-in for the OpenAI API: make demo
+
+# A project of its own, so that the demo has its own documents
+name: fastapi-langchain-rag-demo
+
+services:
+  openai:
+    build: .
+    command: uvicorn fake_openai:app --host 0.0.0.0 --port 8000
+    volumes:
+      - ./tests/fake_openai.py:/app/fake_openai.py:ro
+    healthcheck:
+      disable: true
+
+  api:
+    env_file: !reset []
+    environment:
+      OPENAI_API_KEY: test-key
+      OPENAI_BASE_URL: http://openai:8000/v1
+    depends_on:
+      - openai
