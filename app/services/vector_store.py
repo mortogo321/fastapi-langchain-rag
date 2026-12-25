@@ -1,62 +1,51 @@
+import re
+from itertools import batched
+
+from chromadb import PersistentClient
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
-from langchain_core.vectorstores import VectorStoreRetriever
 from langchain_openai import OpenAIEmbeddings
 
 from app.config import Settings
 
+# Keeps the memory use low for large documents. ChromaDB takes at most 5461 chunks at once.
+BATCH_SIZE = 500
+
 
 class VectorStoreService:
     """
-    Service for managing document vectors in ChromaDB.
+    Stores document chunks with their embeddings in a local ChromaDB folder.
 
-    Handles embedding generation via OpenAI and persistence
-    through ChromaDB's local storage.
+    Only one process may use the folder: another one would not see the new documents.
     """
 
     def __init__(self, settings: Settings) -> None:
-        self._settings = settings
-        self._embeddings = OpenAIEmbeddings(
-            openai_api_key=settings.OPENAI_API_KEY,
-        )
+        # The vectors of two models cannot be compared, so each model has its own collection
+        collection = re.sub(r"[^a-zA-Z0-9._-]", "-", f"documents-{settings.EMBEDDING_MODEL}")
         self._store = Chroma(
-            collection_name="rag_documents",
-            embedding_function=self._embeddings,
-            persist_directory=settings.CHROMA_DB_PATH,
+            client=PersistentClient(settings.CHROMA_DB_PATH),
+            collection_name=collection,
+            embedding_function=OpenAIEmbeddings(
+                model=settings.EMBEDDING_MODEL, openai_api_key=settings.OPENAI_API_KEY
+            ),
         )
 
-    @property
-    def retriever(self) -> VectorStoreRetriever:
-        """Expose the underlying vector store as a LangChain retriever."""
-        return self._store.as_retriever()
+    def replace_document(self, source: str, chunks: list[Document]) -> None:
+        """Store the chunks of a document in place of those of an earlier file with this name."""
+        for number, chunk in enumerate(chunks):
+            chunk.id = f"{source}#{number}"
+            chunk.metadata["chunk"] = number
+        for batch in batched(chunks, BATCH_SIZE, strict=False):
+            self._store.add_documents(list(batch))
+        # The earlier file may have had more chunks
+        self._store.delete(
+            where={"$and": [{"source": source}, {"chunk": {"$gte": len(chunks)}}]},
+        )
 
-    def retriever_with_k(self, k: int) -> VectorStoreRetriever:
-        """Return a retriever scoped to top-k results without mutating shared state."""
-        return self._store.as_retriever(search_kwargs={"k": k})
+    async def search(self, question: str, k: int) -> list[Document]:
+        """Return the k chunks that are closest to the question."""
+        return await self._store.asimilarity_search(question, k=k)
 
-    def add_documents(self, documents: list[Document]) -> list[str]:
-        """
-        Embed and store documents in the vector database.
-
-        Args:
-            documents: List of LangChain Document objects to store.
-
-        Returns:
-            List of document IDs assigned by ChromaDB.
-        """
-        ids: list[str] = self._store.add_documents(documents)
-        return ids
-
-    def similarity_search(self, query: str, k: int = 4) -> list[Document]:
-        """
-        Perform similarity search against the vector store.
-
-        Args:
-            query: The search query string.
-            k: Number of most similar documents to return.
-
-        Returns:
-            List of the k most similar Document objects.
-        """
-        results: list[Document] = self._store.similarity_search(query, k=k)
-        return results
+    def count(self) -> int:
+        """Return the number of stored chunks."""
+        return self._store._collection.count()

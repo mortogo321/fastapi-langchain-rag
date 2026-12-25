@@ -1,58 +1,39 @@
-from pathlib import Path
+import logging
+from io import BytesIO
 
-import anyio
-from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_core.documents import Document
+from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError
 
-SUPPORTED_EXTENSIONS: dict[str, type] = {
-    ".pdf": PyPDFLoader,
-    ".txt": TextLoader,
-}
+logger = logging.getLogger(__name__)
 
 
-async def load_document(file_path: str) -> list[Document]:
+def load_document(name: str, content: bytes) -> list[Document]:
     """
-    Load a document from the given file path based on its extension.
-
-    Supports PDF (.pdf) and plain text (.txt) files.
-    Uses the appropriate LangChain loader for each file type.
-
-    Args:
-        file_path: Absolute or relative path to the document file.
-
-    Returns:
-        A list of LangChain Document objects with page content and metadata.
+    Read a PDF, which gives one document per page, or a UTF-8 text file.
 
     Raises:
-        FileNotFoundError: If the file does not exist at the given path.
-        ValueError: If the file extension is not supported.
+        ValueError: If the file cannot be read. The message is meant for the user.
     """
-    path = Path(file_path)
+    if name.lower().endswith(".pdf"):
+        return _load_pdf(name, content)
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError("The text file is not encoded as UTF-8.") from error
+    return [Document(text, metadata={"source": name, "source_detail": name})]
 
-    if not await anyio.Path(file_path).exists():
-        raise FileNotFoundError(f"File not found: {file_path}")
 
-    extension = path.suffix.lower()
-
-    if extension not in SUPPORTED_EXTENSIONS:
-        supported = ", ".join(SUPPORTED_EXTENSIONS.keys())
-        raise ValueError(f"Unsupported file extension '{extension}'. Supported: {supported}")
-
-    loader_class = SUPPORTED_EXTENSIONS[extension]
-    loader = loader_class(str(path))
-
-    # PyPDFLoader and TextLoader both support lazy_load
-    loaded: list[Document] = loader.load()
-
-    # Ensure source metadata is set to the filename (not full path)
-    for doc in loaded:
-        doc.metadata["source"] = path.name
-        if "page" in doc.metadata:
-            page_no = doc.metadata["page"]
-            page_int = page_no + 1 if isinstance(page_no, int) else page_no
-            doc.metadata["source_detail"] = f"{path.name} (page {page_int})"
-        else:
-            doc.metadata["source_detail"] = path.name
-
-    documents: list[Document] = loaded
-    return documents
+def _load_pdf(name: str, content: bytes) -> list[Document]:
+    try:
+        pages = [page.extract_text() for page in PdfReader(BytesIO(content)).pages]
+    except FileNotDecryptedError as error:
+        raise ValueError("The PDF is protected with a password.") from error
+    except Exception as error:
+        # Not only PyPdfError: a damaged file can also cause a NotImplementedError, for example
+        logger.warning("Cannot read %s: %r", name, error)
+        raise ValueError("The PDF is damaged and cannot be read.") from error
+    return [
+        Document(text, metadata={"source": name, "source_detail": f"{name} (page {number})"})
+        for number, text in enumerate(pages, start=1)
+    ]

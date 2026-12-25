@@ -1,53 +1,27 @@
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class QueryRequest(BaseModel):
-    """Schema for RAG query requests."""
-
-    question: str = Field(
-        ...,
-        min_length=1,
-        max_length=2000,
-        description="The question to ask against the ingested documents.",
-    )
-    k: int = Field(
-        default=4,
-        ge=1,
-        le=20,
-        description="Number of relevant document chunks to retrieve.",
-    )
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ] = Field(description="The question to answer from the ingested documents.")
+    k: int = Field(default=4, ge=1, le=20, description="Number of document chunks to retrieve.")
 
 
 class QueryResponse(BaseModel):
-    """Schema for RAG query responses."""
-
-    answer: str = Field(
-        ...,
-        description="The generated answer based on retrieved context.",
-    )
-    sources: list[str] = Field(
-        default_factory=list,
-        description="List of source references used to generate the answer.",
-    )
+    answer: str
+    sources: list[str] = Field(description="The files and pages that the answer is based on.")
 
 
 class IngestResponse(BaseModel):
-    """Schema for document ingestion responses."""
-
-    message: str = Field(
-        ...,
-        description="Status message describing the ingestion result.",
-    )
-    chunks_created: int = Field(
-        ...,
-        ge=0,
-        description="Number of text chunks created and stored in the vector database.",
-    )
+    message: str
+    chunks_created: int
 
 
 class HealthResponse(BaseModel):
-    """Schema for health check responses."""
-
     status: str
-    vector_store: str
+    model: str
     embedding_model: str
+    chunks: int = Field(description="Number of document chunks in the vector store.")
